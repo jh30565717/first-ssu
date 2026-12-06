@@ -323,7 +323,7 @@ pre.cfg{background:var(--card2);border:1px solid var(--line);border-radius:8px;p
       </div>
       <div class="field" style="max-width:220px"><label>이름 검색</label><input id="stSearch" placeholder="이름으로 검색" oninput="renderStudents()"></div>
     </div>
-    <div class="tw"><table><thead><tr><th>이름</th><th>학년</th><th>성별</th><th>연락처</th><th>등록일</th><th></th></tr></thead><tbody id="stList"></tbody></table></div>
+    <div class="tw"><table><thead><tr><th>이름</th><th>학년</th><th>성별</th><th>연락처</th><th>등록일</th><th><button class="sm del" onclick="delSelectedStudents()">선택 삭제</button></th><th><input type="checkbox" title="전체 선택" onchange="document.querySelectorAll('.stChk').forEach(c=>c.checked=this.checked)"></th></tr></thead><tbody id="stList"></tbody></table></div>
   </div>
 </section>
 
@@ -336,7 +336,7 @@ pre.cfg{background:var(--card2);border:1px solid var(--line);border-radius:8px;p
       <button class="sm" id="btbF" onclick="showTable('여')">여자</button>
     </div>
     <div class="tw" id="scoreTable"></div>
-    <p class="note">종목당 175점 만점. <b>5점당 1감</b> (175점=만점, 170점=1감 … 80점=19감). 실격 종목은 0점. 총점은 배점이 설정된 종목 수 × 175점입니다.</p>
+    <p class="note">종목당 175점 만점. <b>5점당 1감</b> (175점=만점, 170점=1감 … 80점=19감). 실격 종목은 0점. 총점은 배점이 설정된 종목 수 × 175점입니다. 10m 왕복달리기는 <b>3번</b>만 합계·감수에 들어가고, 1번·2번은 각자 점수만 표시됩니다.</p>
   </div>
   <div class="card">
     <h2>종목 추가</h2>
@@ -480,16 +480,23 @@ function boot(){
 let STUDENTS=[], EVENTS=[], RECORDS=[], SCHEDULES={}, ATTENDANCE=[], ANNOUNCEMENTS=[], CONFIG=null, dataReady={s:false,e:false,r:false,sc:false,a:false,an:false};
 function evRank(n){n=String(n).replace(/\s/g,'');
   if(n.includes('제자리'))return 0; if(n.includes('메디신'))return 1; if(n.includes('싯업')||n.includes('윗몸'))return 2;
-  if(n.includes('왕복')){ if(n.includes('손찍'))return 3; if(n.includes('꿈찍'))return 4; if(n.includes('정석'))return 5; return 3.5; }
+  if(n.includes('왕복')){ if(n.includes('1번')||n.includes('손찍'))return 3; if(n.includes('2번')||n.includes('꿈찍'))return 4; if(n.includes('3번')||n.includes('정석'))return 5; return 3.5; }
   return 10;}
+// 왕복달리기 이름 변환: 손찍→1번, 꿈찍→2번, 정석→3번 (Firestore 이름이 예전 것이어도 화면엔 새 이름으로 표시)
+const SHUTTLE_MAP={'손찍':'1번','꿈찍':'2번','정석':'3번'};
+function shuttleName(n){n=String(n??''); if(!n.replace(/\s/g,'').includes('왕복'))return n;
+  for(const k in SHUTTLE_MAP){ if(n.includes(k))return '10m 왕복달리기 ('+SHUTTLE_MAP[k]+')'; } return n;}
+function isShuttle(e){return String(e.name).replace(/\s/g,'').includes('왕복');}
+// 합계/감수에는 왕복달리기 중 3번(또는 나누기 전 단일 종목)만 포함
+function countsInTotal(e){ if(!isShuttle(e))return true; const n=String(e.name).replace(/\s/g,''); return n.includes('3번')||!/[12]번/.test(n); }
 function sortEvents(list){return list.map((e,i)=>[e,i]).sort((a,b)=>evRank(a[0].name)-evRank(b[0].name)||a[1]-b[1]).map(x=>x[0]);}
 const DEFAULT_EVENTS=[
   {name:'제자리멀리뛰기',unit:'cm',dir:'high',score:{'남':{top:280,step:2},'여':{top:235,step:2}}},
   {name:'앉아메디신볼던지기',unit:'m',dir:'high',score:{'남':{top:6.5,step:0.1},'여':{top:5.0,step:0.06}}},
   {name:'싯업',unit:'회',dir:'high',score:{'남':{top:75,step:2},'여':{top:70,step:2}}},
-  {name:'10m 왕복달리기 - 손찍',unit:'초',dir:'low',score:{'남':{top:7.70,step:0.2},'여':{top:8.70,step:0.2}}},
-  {name:'10m 왕복달리기 - 꿈찍',unit:'초',dir:'low',score:{'남':{top:7.70,step:0.2},'여':{top:8.70,step:0.2}}},
-  {name:'10m 왕복달리기 - 정석',unit:'초',dir:'low',score:{'남':{top:7.70,step:0.2},'여':{top:8.70,step:0.2}}},
+  {name:'10m 왕복달리기 (1번)',unit:'초',dir:'low',score:{'남':{top:7.70,step:0.2},'여':{top:8.70,step:0.2}}},
+  {name:'10m 왕복달리기 (2번)',unit:'초',dir:'low',score:{'남':{top:7.70,step:0.2},'여':{top:8.70,step:0.2}}},
+  {name:'10m 왕복달리기 (3번)',unit:'초',dir:'low',score:{'남':{top:7.70,step:0.2},'여':{top:8.70,step:0.2}}},
 ];
 
 function today(){return new Date().toISOString().slice(0,10);}
@@ -506,7 +513,7 @@ function listenAll(){
     dataReady.s=true; renderAll();
   }));
   unsubs.push(db.collection('events').onSnapshot(snap=>{
-    EVENTS = sortEvents(snap.docs.map(d=>({id:d.id,...d.data()})));
+    EVENTS = sortEvents(snap.docs.map(d=>{const x={id:d.id,...d.data()}; x.name=shuttleName(x.name); return x;}));
     dataReady.e=true; renderAll();
   }));
   unsubs.push(db.collection('records').onSnapshot(snap=>{
@@ -721,7 +728,7 @@ function renderStudents(){
   const q=(document.getElementById('stSearch')?.value||'').trim().toLowerCase();
   const filtered=STUDENTS.filter(s=>(!stGenderFilter||s.gender===stGenderFilter)&&(!q||s.name.toLowerCase().includes(q)));
   el.textContent = (stGenderFilter||q) ? `${filtered.length}명 표시 중 / 전체 ${STUDENTS.length}명` : `${STUDENTS.length}명`;
-  document.getElementById('stList').innerHTML = filtered.length ? filtered.map(s=>`<tr><td><b>${esc(s.name)}</b></td><td>${s.grade}</td><td>${s.gender}</td><td>${s.phone||'-'}</td><td>${s.created}</td><td><button class="sm del" onclick="delStudent('${s.id}')">삭제</button></td></tr>`).join('') : `<tr><td colspan="6" class="empty">${STUDENTS.length?'조건에 맞는 학생이 없습니다.':'등록된 학생이 없습니다. 위에서 추가하세요.'}</td></tr>`;
+  document.getElementById('stList').innerHTML = filtered.length ? filtered.map(s=>`<tr><td><b>${esc(s.name)}</b></td><td>${s.grade}</td><td>${s.gender}</td><td>${s.phone||'-'}</td><td>${s.created}</td><td><button class="sm del" onclick="delStudent('${s.id}')">삭제</button></td><td><input type="checkbox" class="stChk" value="${s.id}"></td></tr>`).join('') : `<tr><td colspan="7" class="empty">${STUDENTS.length?'조건에 맞는 학생이 없습니다.':'등록된 학생이 없습니다. 위에서 추가하세요.'}</td></tr>`;
 }
 function fillStudentSelects(){
   const opts=STUDENTS.map(s=>`<option value="${s.id}">${esc(s.name)} (${s.grade}·${s.gender})</option>`).join('');
@@ -752,21 +759,31 @@ function findShuttleSingle(){return EVENTS.find(e=>['10m왕복달리기','10미�
 function renderSplitBox(){
   const el=document.getElementById('evSplitBox'); if(!el)return;
   const e=findShuttleSingle();
-  el.innerHTML = e ? `<div class="card" style="border-left:5px solid var(--gold)"><h2>10m 왕복달리기를 3개로 나눌까요?</h2><div style="font-size:13.5px;color:var(--sub);margin-bottom:10px">'${esc(e.name)}' 종목을 <b>손찍 · 꿈찍 · 정석</b> 3개로 나눕니다. 기존 기록은 '손찍'에 그대로 남고, 꿈찍·정석은 같은 배점표로 새로 만들어집니다.</div><button class="pri" onclick="splitShuttle()">3개로 나누기</button></div>` : '';
+  el.innerHTML = e ? `<div class="card" style="border-left:5px solid var(--gold)"><h2>10m 왕복달리기를 3개로 나눌까요?</h2><div style="font-size:13.5px;color:var(--sub);margin-bottom:10px">'${esc(e.name)}' 종목을 <b>1번 · 2번 · 3번</b> 3개로 나눕니다. 기존 기록은 '1번'에 그대로 남고, 꿈찍·정석은 같은 배점표로 새로 만들어집니다.</div><button class="pri" onclick="splitShuttle()">3개로 나누기</button></div>` : '';
 }
 function splitShuttle(){
   const e=findShuttleSingle(); if(!e)return;
-  if(!confirm("10m 왕복달리기를 '손찍 / 꿈찍 / 정석' 3개로 나눌까요?\n기존 기록은 '손찍'에 유지됩니다."))return;
+  if(!confirm("10m 왕복달리기를 '1번 / 2번 / 3번' 3개로 나눌까요?\n기존 기록은 '1번'에 유지됩니다."))return;
   const batch=db.batch();
-  batch.update(db.collection('events').doc(e.id),{name:'10m 왕복달리기 - 손찍'});
-  ['꿈찍','정석'].forEach(n=>batch.set(db.collection('events').doc(),{name:'10m 왕복달리기 - '+n,unit:e.unit,dir:e.dir,score:e.score||{}}));
+  batch.update(db.collection('events').doc(e.id),{name:'10m 왕복달리기 (1번)'});
+  ['2번','3번'].forEach(n=>batch.set(db.collection('events').doc(),{name:'10m 왕복달리기 ('+n+')',unit:e.unit,dir:e.dir,score:e.score||{}}));
   batch.commit().then(()=>toast('3개로 나뉘었습니다')).catch(err=>toast('실패: '+err.message));
+}
+// Firestore에 남아있는 예전 이름(손찍/꿈찍/정석)을 1번/2번/3번으로 실제 저장 (교사 화면에서 조용히 1회 실행)
+let shuttleMigrated=false;
+function migrateShuttleNames(){
+  if(shuttleMigrated)return;
+  db.collection('events').get().then(snap=>{
+    const batch=db.batch(); let n=0;
+    snap.docs.forEach(d=>{const nm=d.data().name, nn=shuttleName(nm); if(nn!==nm){batch.update(d.ref,{name:nn}); n++;}});
+    shuttleMigrated=true; if(n)batch.commit().catch(()=>{});
+  }).catch(()=>{});
 }
 const fmtScore=s=>s?`${s.top} / ${s.step}`:'<span style="color:var(--sub)">미설정</span>';
 function renderEvents(){
   const el=document.getElementById('evList'); if(!el)return;
   el.innerHTML = EVENTS.length ? EVENTS.map(e=>`<tr><td><b>${esc(e.name)}</b></td><td>${esc(e.unit)}</td><td>${e.dir==='high'?'⬆ 높을수록':'⬇ 낮을수록'}</td><td>${fmtScore(e.score&&e.score['남'])}</td><td>${fmtScore(e.score&&e.score['여'])}</td><td>${RECORDS.filter(r=>r.eventId===e.id).length}</td><td><button class="sm del" onclick="delEvent('${e.id}')">삭제</button></td></tr>`).join('') : '<tr><td colspan="7" class="empty">종목이 없습니다.</td></tr>';
-  renderSplitBox();
+  renderSplitBox(); if(typeof teacherAuthed!=="undefined"&&teacherAuthed) migrateShuttleNames();
   showTable(curTable);
 }
 let curTable='남';
@@ -825,13 +842,27 @@ function addRecord(mode){
   if(dup){ if(!confirm('같은 날 이미 저장된 종목이 있습니다. 새 기록으로 덮어쓸까요?'))return; }
   go();
 }
+function delOneRecord(sid,date,eid){
+  const rs=RECORDS.filter(r=>r.studentId===sid&&r.date===date&&r.eventId===eid); if(!rs.length)return;
+  if(!confirm(`${sName(sid)} 학생의 ${date} '${ev(eid).name}' 기록을 삭제할까요?`))return;
+  const batch=db.batch(); rs.forEach(r=>batch.delete(db.collection('records').doc(r.id)));
+  batch.commit().then(()=>toast('삭제되었습니다')).catch(err=>toast('실패: '+err.message));
+}
+function delSelectedStudents(){
+  const ids=[...document.querySelectorAll('.stChk:checked')].map(c=>c.value); if(!ids.length){toast('삭제할 학생을 선택하세요');return;}
+  const recs=RECORDS.filter(r=>ids.includes(r.studentId)), att=ATTENDANCE.filter(a=>ids.includes(a.studentId));
+  if(!confirm(`선택한 학생 ${ids.length}명을 삭제할까요?\n기록 ${recs.length}건도 함께 삭제됩니다.`))return;
+  const refs=[...ids.map(i=>db.collection('students').doc(i)),...recs.map(r=>db.collection('records').doc(r.id)),...att.map(a=>db.collection('attendance').doc(a.id))];
+  const jobs=[]; for(let i=0;i<refs.length;i+=450){const b=db.batch(); refs.slice(i,i+450).forEach(r=>b.delete(r)); jobs.push(b.commit());}
+  Promise.all(jobs).then(()=>toast(`${ids.length}명 삭제되었습니다`)).catch(err=>toast('실패: '+err.message));
+}
 function delRecordGroup(sid,date){
   if(!confirm(`${sName(sid)} 학생의 ${date} 기록을 전부 삭제할까요?`))return;
   const batch=db.batch();
   RECORDS.filter(r=>r.studentId===sid&&r.date===date).forEach(r=>batch.delete(db.collection('records').doc(r.id)));
   batch.commit().then(()=>toast('삭제되었습니다'));
 }
-function maxTotalFor(gender){ return EVENTS.filter(e=>e.score&&e.score[gender]).length*175; }
+function maxTotalFor(gender){ return EVENTS.filter(e=>countsInTotal(e)&&e.score&&e.score[gender]).length*175; }
 function buildRecGroups(recs){
   const groups={};
   recs.forEach(r=>{ const k=r.studentId+'|'+r.date; if(!groups[k])groups[k]={studentId:r.studentId,date:r.date,vals:{},memos:[]}; groups[k].vals[r.eventId]=r.value; if(r.memo&&!groups[k].memos.includes(r.memo))groups[k].memos.push(r.memo); });
@@ -844,7 +875,7 @@ function renderRecords(){
   const list=buildRecGroups(RECORDS.filter(r=>!fs||r.studentId===fs));
   document.getElementById('rcList').innerHTML = list.length ? list.map(g=>{
     const st=student(g.studentId); let sum=0;
-    const cells=EVENTS.map(e=>{const v=g.vals[e.id]; if(v===undefined)return'<td><span style="color:var(--sub)">-</span></td>'; const sc=st?calcScore(e,st.gender,v):null; if(sc)sum+=sc; return`<td><b>${v}</b>${sc!==null?` <span class="pt">${sc}</span> ${gamHtml(sc)}`:''}</td>`;}).join('');
+    const cells=EVENTS.map(e=>{const v=g.vals[e.id]; if(v===undefined)return'<td><span style="color:var(--sub)">-</span></td>'; const sc=st?calcScore(e,st.gender,v):null; if(sc&&countsInTotal(e))sum+=sc; return`<td><b>${v}</b>${sc!==null?` <span class="pt">${sc}</span> ${gamHtml(sc)}`:''} <button class="sm del" style="padding:1px 6px" title="이 기록만 삭제" onclick="delOneRecord('${g.studentId}','${g.date}','${e.id}')">×</button></td>`;}).join('');
     const max=st?maxTotalFor(st.gender):0;
     return`<tr><td>${g.date}</td><td><b>${esc(sName(g.studentId))}</b></td>${cells}<td><b style="color:var(--pri)">${sum||'-'}</b>${sum&&max?` <span class="gam">${(max-sum)/5}감</span>`:''}</td><td>${esc(g.memos.join(', ')||'-')}</td><td><button class="sm del" onclick="delRecordGroup('${g.studentId}','${g.date}')">삭제</button></td></tr>`;
   }).join('') : `<tr><td colspan="${EVENTS.length+5}" class="empty">기록이 없습니다.</td></tr>`;
@@ -856,7 +887,7 @@ function renderMyRecords(){
   const st=student(myStudentId);
   document.getElementById('myList').innerHTML = list.length ? list.map(g=>{
     let sum=0;
-    const cells=EVENTS.map(e=>{const v=g.vals[e.id]; if(v===undefined)return'<td><span style="color:var(--sub)">-</span></td>'; const sc=st?calcScore(e,st.gender,v):null; if(sc)sum+=sc; return`<td><b>${v}</b>${sc!==null?` <span class="pt">${sc}</span> ${gamHtml(sc)}`:''}</td>`;}).join('');
+    const cells=EVENTS.map(e=>{const v=g.vals[e.id]; if(v===undefined)return'<td><span style="color:var(--sub)">-</span></td>'; const sc=st?calcScore(e,st.gender,v):null; if(sc&&countsInTotal(e))sum+=sc; return`<td><b>${v}</b>${sc!==null?` <span class="pt">${sc}</span> ${gamHtml(sc)}`:''}</td>`;}).join('');
     return`<tr><td>${g.date}</td>${cells}<td><b style="color:var(--pri)">${sum||'-'}</b></td><td>${esc(g.memos.join(', ')||'-')}</td><td><button class="sm del" onclick="delRecordGroup('${g.studentId}','${g.date}')">삭제</button></td></tr>`;
   }).join('') : `<tr><td colspan="${EVENTS.length+3}" class="empty">기록이 없습니다.</td></tr>`;
 }
@@ -1007,7 +1038,7 @@ function renderDashGeneric(sid, bodyEl, selectorEls){
     let v=null;
     if(selDate){const r=recs.find(x=>x.date===selDate&&x.eventId===e.id); v=r?r.value:null;}
     else v=bestOf(sid,e);
-    const sc=v===null?null:calcScore(e,st.gender,v); parts[e.id]={best:v,score:sc}; if(sc)total+=sc;
+    const sc=v===null?null:calcScore(e,st.gender,v); parts[e.id]={best:v,score:sc}; if(sc&&countsInTotal(e))total+=sc;
   });
   const label=selDate?`${selDate} 측정 기준`:'최고기록 기준';
   const maxTotal=maxTotalFor(st.gender);
