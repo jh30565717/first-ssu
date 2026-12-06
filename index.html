@@ -257,7 +257,9 @@ pre.cfg{background:var(--card2);border:1px solid var(--line);border-radius:8px;p
   </div>
   <div class="card">
     <h2>기록 목록</h2>
-    <div class="row" style="margin-bottom:10px"><div class="field" style="max-width:220px"><label>학생 필터</label><select id="rcFilterS" onchange="renderRecords()"><option value="">전체</option></select></div></div>
+    <div class="row" style="margin-bottom:10px"><div class="field" style="max-width:220px"><label>학생 필터</label><select id="rcFilterS" onchange="renderRecords()"><option value="">전체</option></select></div>
+      <button class="del" style="align-self:flex-end" onclick="delAllRecords()">전체 삭제</button>
+      <button class="sm del" style="align-self:flex-end" onclick="delSelectedRecords()">선택 삭제</button></div>
     <div class="tw"><table><thead id="rcHead"></thead><tbody id="rcList"></tbody></table></div>
   </div>
 </section>
@@ -856,6 +858,23 @@ function delSelectedStudents(){
   const jobs=[]; for(let i=0;i<refs.length;i+=450){const b=db.batch(); refs.slice(i,i+450).forEach(r=>b.delete(r)); jobs.push(b.commit());}
   Promise.all(jobs).then(()=>toast(`${ids.length}명 삭제되었습니다`)).catch(err=>toast('실패: '+err.message));
 }
+function delRecordRefs(recs){
+  const jobs=[]; for(let i=0;i<recs.length;i+=450){const b=db.batch(); recs.slice(i,i+450).forEach(r=>b.delete(db.collection('records').doc(r.id))); jobs.push(b.commit());}
+  return Promise.all(jobs).then(()=>toast(`기록 ${recs.length}건 삭제되었습니다`)).catch(err=>toast('실패: '+err.message));
+}
+function delSelectedRecords(){
+  const keys=[...document.querySelectorAll('.rcChk:checked')].map(c=>c.value); if(!keys.length){toast('삭제할 기록을 선택하세요');return;}
+  const recs=RECORDS.filter(r=>keys.includes(r.studentId+'|'+r.date));
+  if(!confirm(`선택한 ${keys.length}줄 (기록 ${recs.length}건)을 삭제할까요?`))return;
+  delRecordRefs(recs);
+}
+function delAllRecords(){
+  const fs=document.getElementById('rcFilterS').value;
+  const recs=RECORDS.filter(r=>!fs||r.studentId===fs); if(!recs.length){toast('삭제할 기록이 없습니다');return;}
+  if(!confirm(fs?`${sName(fs)} 학생의 기록 ${recs.length}건을 전부 삭제할까요?`:`모든 학생의 기록 ${recs.length}건을 전부 삭제할까요?`))return;
+  if(!fs&&!confirm(`정말 모든 학생의 기록 ${recs.length}건을 삭제합니다. 되돌릴 수 없습니다. 계속할까요?`))return;
+  delRecordRefs(recs);
+}
 function delRecordGroup(sid,date){
   if(!confirm(`${sName(sid)} 학생의 ${date} 기록을 전부 삭제할까요?`))return;
   const batch=db.batch();
@@ -871,14 +890,14 @@ function buildRecGroups(recs){
 function renderRecords(){
   const head=document.getElementById('rcHead'); if(!head)return;
   const fs=document.getElementById('rcFilterS').value;
-  head.innerHTML='<tr><th>측정일</th><th>학생</th>'+EVENTS.map(e=>`<th>${esc(e.name)}<br><span style="font-weight:400">(${esc(e.unit)})</span></th>`).join('')+'<th>합계<br><span style="font-weight:400">감</span></th><th>메모</th><th></th></tr>';
+  head.innerHTML='<tr><th>측정일</th><th>학생</th>'+EVENTS.map(e=>`<th>${esc(e.name)}<br><span style="font-weight:400">(${esc(e.unit)})</span></th>`).join('')+'<th>합계<br><span style="font-weight:400">감</span></th><th>메모</th><th></th><th><input type="checkbox" title="전체 선택" onchange="document.querySelectorAll(\'.rcChk\').forEach(c=>c.checked=this.checked)"></th></tr>';
   const list=buildRecGroups(RECORDS.filter(r=>!fs||r.studentId===fs));
   document.getElementById('rcList').innerHTML = list.length ? list.map(g=>{
     const st=student(g.studentId); let sum=0;
-    const cells=EVENTS.map(e=>{const v=g.vals[e.id]; if(v===undefined)return'<td><span style="color:var(--sub)">-</span></td>'; const sc=st?calcScore(e,st.gender,v):null; if(sc&&countsInTotal(e))sum+=sc; return`<td><b>${v}</b>${sc!==null?` <span class="pt">${sc}</span> ${gamHtml(sc)}`:''} <button class="sm del" style="padding:1px 6px" title="이 기록만 삭제" onclick="delOneRecord('${g.studentId}','${g.date}','${e.id}')">×</button></td>`;}).join('');
+    const cells=EVENTS.map(e=>{const v=g.vals[e.id]; if(v===undefined)return'<td><span style="color:var(--sub)">-</span></td>'; const sc=st?calcScore(e,st.gender,v):null; if(sc&&countsInTotal(e))sum+=sc; return`<td><b>${v}</b>${sc!==null?` <span class="pt">${sc}</span> ${gamHtml(sc)}`:''}</td>`;}).join('');
     const max=st?maxTotalFor(st.gender):0;
-    return`<tr><td>${g.date}</td><td><b>${esc(sName(g.studentId))}</b></td>${cells}<td><b style="color:var(--pri)">${sum||'-'}</b>${sum&&max?` <span class="gam">${(max-sum)/5}감</span>`:''}</td><td>${esc(g.memos.join(', ')||'-')}</td><td><button class="sm del" onclick="delRecordGroup('${g.studentId}','${g.date}')">삭제</button></td></tr>`;
-  }).join('') : `<tr><td colspan="${EVENTS.length+5}" class="empty">기록이 없습니다.</td></tr>`;
+    return`<tr><td>${g.date}</td><td><b>${esc(sName(g.studentId))}</b></td>${cells}<td><b style="color:var(--pri)">${sum||'-'}</b>${sum&&max?` <span class="gam">${(max-sum)/5}감</span>`:''}</td><td>${esc(g.memos.join(', ')||'-')}</td><td><button class="sm del" onclick="delRecordGroup('${g.studentId}','${g.date}')">삭제</button></td><td><input type="checkbox" class="rcChk" value="${g.studentId}|${g.date}"></td></tr>`;
+  }).join('') : `<tr><td colspan="${EVENTS.length+6}" class="empty">기록이 없습니다.</td></tr>`;
 }
 function renderMyRecords(){
   const head=document.getElementById('myHead'); if(!head||!myStudentId)return;
